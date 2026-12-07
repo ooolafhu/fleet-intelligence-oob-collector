@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use bmc_dispatch::{Dispatcher, DispatchingHttpClient};
+use bmc_dispatch::{Dispatcher, DispatchingHttpClient, RequestObserver};
 use nv_redfish::ServiceRoot;
 use nv_redfish::bmc_http::{BmcCredentials, CacheSettings, HttpBmc};
 use url::Url;
@@ -46,6 +46,7 @@ pub struct RedfishSource {
     dispatcher: Arc<Dispatcher>,
     latency_probe: LatencyProbe,
     proxy_url: Option<Url>,
+    observer: Option<Arc<dyn RequestObserver>>,
 }
 
 impl RedfishSource {
@@ -75,6 +76,7 @@ impl RedfishSource {
             dispatcher,
             latency_probe: LatencyProbe::Disabled,
             proxy_url: None,
+            observer: None,
         })
     }
 
@@ -105,6 +107,13 @@ impl RedfishSource {
     #[must_use]
     pub fn with_latency_probe(mut self, latency_probe: LatencyProbe) -> Self {
         self.latency_probe = latency_probe;
+        self
+    }
+
+    /// Report every Redfish read attempt to `observer`, for diagnostics.
+    #[must_use]
+    pub fn with_request_observer(mut self, observer: Arc<dyn RequestObserver>) -> Self {
+        self.observer = Some(observer);
         self
     }
 
@@ -163,7 +172,8 @@ impl RedfishSource {
             .ok_or_else(|| format!("no dispatcher endpoint for target {:?}", target.mac))?;
         let bmc = Arc::new(HttpBmc::with_custom_headers(
             DispatchingHttpClient::new(self.client.clone(), gate)
-                .with_proxy_url(self.proxy_url.clone()),
+                .with_proxy_url(self.proxy_url.clone())
+                .with_observer(self.observer.clone()),
             bmc_url(&target.address)?,
             credentials,
             CacheSettings::with_capacity(32),
